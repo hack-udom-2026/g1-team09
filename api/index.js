@@ -61,51 +61,67 @@ app.get("/api/itemns", (req, res) => {
   res.json(fakeHomework);
 });
 
-const items = [
-  { id: 201, title: "เขียนเรียงความภาษาไทย", done: false },
-  { id: 202, title: "ทดสอบคำศัพท์ภาษาอังกฤษ", done: false },
-  { id: 203, title: "วาดภาพวิชาศิลปะ", done: false },
-];
-let nextItemId = 204;
+let tableReady;
+function ensureTable() {
+  if (!tableReady) {
+    tableReady = env.DB.prepare(
+      "CREATE TABLE IF NOT EXISTS homework (id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL, done INTEGER NOT NULL DEFAULT 0)"
+    ).run();
+  }
+  return tableReady;
+}
 
-app.get("/api/items", (req, res) => {
-  res.json(items);
+app.use("/api/items", async (req, res, next) => {
+  await ensureTable();
+  next();
 });
 
-app.post("/api/items", (req, res) => {
+app.get("/api/items", async (req, res) => {
+  const { results } = await env.DB.prepare(
+    "SELECT id, title, done FROM homework ORDER BY id"
+  ).all();
+  res.json(results);
+});
+
+app.post("/api/items", async (req, res) => {
   const title = String(req.body?.title ?? "").trim();
   if (!title) {
     return res.status(400).json({ error: "title ต้องไม่ว่าง" });
   }
-  const item = { id: nextItemId++, title, done: false };
-  items.push(item);
+  const item = await env.DB.prepare(
+    "INSERT INTO homework (title, done) VALUES (?, 0) RETURNING *"
+  ).bind(title).first();
   res.status(201).json(item);
 });
 
-app.put("/api/items/:id", (req, res) => {
-  const item = items.find((i) => i.id === Number(req.params.id));
-  if (!item) {
+app.put("/api/items/:id", async (req, res) => {
+  const id = Number(req.params.id);
+  const current = await env.DB.prepare(
+    "SELECT * FROM homework WHERE id = ?"
+  ).bind(id).first();
+  if (!current) {
     return res.status(404).json({ error: "ไม่พบรายการ" });
   }
-  if (req.body?.title !== undefined) {
-    const title = String(req.body.title).trim();
-    if (!title) {
-      return res.status(400).json({ error: "title ต้องไม่ว่าง" });
-    }
-    item.title = title;
+  const title = req.body?.title !== undefined
+    ? String(req.body.title).trim()
+    : current.title;
+  if (!title) {
+    return res.status(400).json({ error: "title ต้องไม่ว่าง" });
   }
-  if (req.body?.done !== undefined) {
-    item.done = Boolean(req.body.done);
-  }
+  const done = req.body?.done !== undefined ? (req.body.done ? 1 : 0) : current.done;
+  const item = await env.DB.prepare(
+    "UPDATE homework SET title = ?, done = ? WHERE id = ? RETURNING *"
+  ).bind(title, done, id).first();
   res.json(item);
 });
 
-app.delete("/api/items/:id", (req, res) => {
-  const index = items.findIndex((i) => i.id === Number(req.params.id));
-  if (index === -1) {
+app.delete("/api/items/:id", async (req, res) => {
+  const result = await env.DB.prepare(
+    "DELETE FROM homework WHERE id = ?"
+  ).bind(Number(req.params.id)).run();
+  if (result.meta.changes === 0) {
     return res.status(404).json({ error: "ไม่พบรายการ" });
   }
-  items.splice(index, 1);
   res.status(204).end();
 });
 
